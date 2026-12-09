@@ -1,3 +1,5 @@
+--自动汉化
+--脚本作者b站UID:647396778
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local UserInputService = game:GetService("UserInputService")
