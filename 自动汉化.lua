@@ -1,5 +1,3 @@
---自动汉化
---脚本作者b站UID:647396778
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local UserInputService = game:GetService("UserInputService")
@@ -42,9 +40,9 @@ local MAX_SPEED = 38
 local speed = 20
 local function reqGap()
 	if os.clock() < throttleUntil then
-		return 0.6
+		return 0.25
 	end
-	return (MAX_SPEED + 1 - speed) * 0.12 / SPEED_BOOST
+	return (MAX_SPEED + 1 - speed) * 0.035 / SPEED_BOOST
 end
 
 local function urlEnc(s)
@@ -182,12 +180,63 @@ local function myMemoryTranslate(text)
 	return out, nil
 end
 
+local WORKERS = {
+	"https://calm-hat-1d2f.493766892.workers.dev",
+	"https://tran-2.493766892.workers.dev",
+	"https://30124oao.493766892.workers.dev",
+}
+local workerIdx = 0
+local workerGood = 1
+local workerDead = {}
+
+local function workerTranslate(text)
+	local order = { workerGood }
+	for i = 1, #WORKERS do
+		if i ~= workerGood then
+			order[#order + 1] = i
+		end
+	end
+	for _, idx in ipairs(order) do
+		if not (workerDead[idx] and os.clock() < workerDead[idx]) then
+			workerIdx = idx
+		local base = WORKERS[idx]
+		local ok, res = pcall(req, {
+			Url = base .. "/t?q=" .. urlEnc(text),
+			Method = "GET",
+		})
+		if ok and type(res) == "table" and res.StatusCode == 200 then
+			local ok2, data = pcall(function()
+				return HttpService:JSONDecode(res.Body)
+			end)
+			if ok2 and type(data) == "table" and data.ok and type(data.text) == "string" then
+				local out = cleanResult(data.text)
+				if out ~= "" and not looksBroken(out) and hasCJK(out) and out ~= text then
+					workerGood = idx
+					workerDead[idx] = nil
+					return out
+				end
+			end
+			workerDead[idx] = os.clock() + 15
+		elseif ok and type(res) == "table" then
+			workerDead[idx] = os.clock() + 15
+		end
+		end
+	end
+	return nil, "自建接口无结果"
+end
+
 local function apiTranslate(text)
-	local zh, err = gtxTranslate("translate.googleapis.com", text)
+	local zh, err = workerTranslate(text)
 	if zh then
 		return zh
 	end
-	lastErr = err or "未知"
+	lastErr = err or "自建接口失败"
+
+	zh, err = gtxTranslate("translate.googleapis.com", text)
+	if zh then
+		return zh
+	end
+	lastErr = err or lastErr
 
 	zh, err = gtxTranslate("translate.google.com", text)
 	if zh then
@@ -480,6 +529,20 @@ isOnScreen = function(obj)
 	return (pos.X + size.X) > 0 and (pos.Y + size.Y) > 0 and pos.X < vp.X and pos.Y < vp.Y
 end
 
+local function shownOf(obj)
+	local shown = nil
+	pcall(function()
+		local ct = obj.ContentText
+		if type(ct) == "string" and ct ~= "" then
+			shown = ct
+		end
+	end)
+	if shown == nil then
+		shown = obj.Text
+	end
+	return shown
+end
+
 local function applyText(obj)
 	local t = obj.Text
 	if t == "" then
@@ -495,6 +558,15 @@ local function applyText(obj)
 		return
 	end
 	if obj:GetAttribute("ZH_Last") == t then
+		return
+	end
+	if obj:GetAttribute("ZH_Skip") == t then
+		return
+	end
+
+	local shown = shownOf(obj)
+	if hasCJK(shown) then
+		obj:SetAttribute("ZH_Skip", t)
 		return
 	end
 
@@ -537,6 +609,10 @@ local function hook(obj)
 			end
 			local t = obj.Text
 			if t == "" or obj:GetAttribute("ZH_Last") == t then
+				return
+			end
+			local okShown, shown = pcall(shownOf, obj)
+			if okShown and hasCJK(shown) then
 				return
 			end
 			pcall(applyText, obj)
@@ -1048,7 +1124,6 @@ bar.InputBegan:Connect(function(input)
 		dragOrigin = panel.Position
 	end
 end)
-
 UserInputService.InputChanged:Connect(function(input)
 	if not dragging then
 		return
@@ -1069,41 +1144,117 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
+local BATCH = 12
+
+local function workerBatch(list)
+	local order = { workerGood }
+	for i = 1, #WORKERS do
+		if i ~= workerGood then
+			order[#order + 1] = i
+		end
+	end
+	local body = HttpService:JSONEncode({ q = list })
+	for _, idx in ipairs(order) do
+		if not (workerDead[idx] and os.clock() < workerDead[idx]) then
+			local ok, res = pcall(req, {
+				Url = WORKERS[idx] .. "/tb?sl=auto&tl=zh-CN",
+				Method = "POST",
+				Headers = { ["Content-Type"] = "application/json" },
+				Body = body,
+			})
+			if ok and type(res) == "table" and res.StatusCode == 200 then
+				local ok2, data = pcall(function()
+					return HttpService:JSONDecode(res.Body)
+				end)
+				if ok2 and type(data) == "table" and data.ok and type(data.items) == "table" then
+					local out = {}
+					for _, it in ipairs(data.items) do
+						if type(it) == "table" and type(it.q) == "string" and type(it.text) == "string" then
+							local zh = cleanResult(it.text)
+							if zh ~= "" and not looksBroken(zh) and hasCJK(zh) then
+								out[it.q] = zh
+							end
+						end
+					end
+					if next(out) ~= nil then
+						workerGood = idx
+						workerDead[idx] = nil
+						return out
+					end
+				end
+				if res.StatusCode >= 500 or res.StatusCode == 429 then
+					workerDead[idx] = os.clock() + 15
+				end
+			end
+		end
+	end
+	return {}
+end
+
+local function takeBatch(n)
+	local out = {}
+	for _ = 1, n do
+		local t = popBest()
+		if t == nil then
+			break
+		end
+		QUEUED[t] = nil
+		if hasCJK(t) then
+
+		else
+			out[#out + 1] = t
+		end
+	end
+	return out
+end
+
 local function workerLoop()
 	while true do
 		if #QUEUE == 0 or not running then
 			task.wait(0.15)
 		else
-			local text = popBest()
-			if text == nil then
-				task.wait(0.15)
+			local batch = takeBatch(BATCH)
+			if #batch == 0 then
+				updateStatus()
+				task.wait(reqGap())
 			else
-				QUEUED[text] = nil
-				if hasCJK(text) then
-					updateStatus()
-				elseif CACHE[text] == nil then
-					local zh = apiTranslate(text)
-					if zh ~= nil and zh ~= text then
-						CACHE[text] = zh
-						ATTEMPTS[text] = nil
-					else
-						failCount = failCount + 1
-
-						if string.find(lastErr, "429") or string.find(lastErr, "503") then
-							throttleUntil = os.clock() + 6
-						end
-
-						local n = (ATTEMPTS[text] or 0) + 1
-						ATTEMPTS[text] = n
-						if n >= MAX_TRIES then
-							GAVE_UP[text] = true
+				local got = workerBatch(batch)
+				local miss = {}
+				for i = 1, #batch do
+					local t = batch[i]
+					local zh = got[t]
+					if zh ~= nil and zh ~= t then
+						CACHE[t] = zh
+						ATTEMPTS[t] = nil
+					elseif CACHE[t] == nil then
+						miss[#miss + 1] = t
+					end
+				end
+				updateStatus()
+				for i = 1, #miss do
+					local text = miss[i]
+					if CACHE[text] == nil then
+						local zh2 = apiTranslate(text)
+						if zh2 ~= nil and zh2 ~= text then
+							CACHE[text] = zh2
 							ATTEMPTS[text] = nil
 						else
-							table.insert(QUEUE, { t = text, p = 0, vis = false })
+							failCount = failCount + 1
+							if string.find(lastErr, "429") or string.find(lastErr, "503") then
+								throttleUntil = os.clock() + 6
+							end
+							local n = (ATTEMPTS[text] or 0) + 1
+							ATTEMPTS[text] = n
+							if n >= MAX_TRIES then
+								GAVE_UP[text] = true
+								ATTEMPTS[text] = nil
+							else
+								table.insert(QUEUE, { t = text, p = 0, vis = false })
+							end
 						end
 					end
-					updateStatus()
 				end
+				updateStatus()
 				task.wait(reqGap())
 			end
 		end
