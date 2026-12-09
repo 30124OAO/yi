@@ -12,130 +12,10 @@ if type(req) ~= "function" then
 	return
 end
 
-local MY_ENDPOINTS = {
-	"https://calm-hat-1d2f.493766892.workers.dev/tb",
-	"https://tran-2.493766892.workers.dev/tb",
-	"https://30124oao.493766892.workers.dev/tb",
-}
-local MY_ENDPOINT = "https://calm-hat-1d2f.493766892.workers.dev/t"
-local BATCH_SIZE = 1
-
-local SPEED_BOOST = 1.38 * 1.78 * 1.6 * 1.38
+local SPEED_BOOST = 1.38 * 1.78 * 1.6
 local SCAN_STEP = 0.4 / SPEED_BOOST
 local REQ_GAP = 0.12
-local MAX_LEN = 3000
-
-local GLOSS = {
-	gold = "金币",
-	golds = "金币",
-	silver = "银币",
-	coin = "金币",
-	coins = "金币",
-	cash = "现金",
-	money = "金钱",
-	gem = "宝石",
-	gems = "宝石",
-	diamond = "钻石",
-	diamonds = "钻石",
-	crystal = "水晶",
-	crystals = "水晶",
-	emerald = "绿宝石",
-	ruby = "红宝石",
-	ore = "矿石",
-	ores = "矿石",
-	coal = "煤炭",
-	iron = "铁",
-	copper = "铜",
-	obsidian = "黑曜石",
-	drill = "钻头",
-	drills = "钻头",
-	drilling = "钻探",
-	dig = "挖",
-	digging = "挖掘",
-	hp = "生命",
-	health = "生命值",
-	damage = "伤害",
-	dmg = "伤害",
-	shield = "护盾",
-	armor = "护甲",
-	strength = "力量",
-	speed = "速度",
-	luck = "幸运",
-	level = "等级",
-	upgrade = "升级",
-	upgrades = "升级",
-	rebirth = "转生",
-	prestige = "转生",
-	rank = "排名",
-	leaderboard = "排行榜",
-	quest = "任务",
-	quests = "任务",
-	reward = "奖励",
-	rewards = "奖励",
-	claim = "领取",
-	chest = "宝箱",
-	chests = "宝箱",
-	egg = "蛋",
-	eggs = "蛋",
-	hatch = "孵化",
-	pet = "宠物",
-	pets = "宠物",
-	inventory = "背包",
-	backpack = "背包",
-	shop = "商店",
-	buy = "购买",
-	sell = "出售",
-	slots = "槽位",
-	boost = "加成",
-	boosts = "加成",
-	multiplier = "倍率",
-	token = "代币",
-	tokens = "代币",
-	depth = "深度",
-	layer = "层",
-	tier = "阶段",
-	zone = "区域",
-	area = "区域",
-	stage = "关卡",
-	boss = "首领",
-	enemy = "敌人",
-	enemies = "敌人",
-	codes = "兑换码",
-	code = "兑换码",
-	redeem = "兑换",
-	daily = "每日",
-	timer = "计时",
-	settings = "设置",
-	max = "最大",
-	equip = "装备",
-	unequip = "卸下",
-	slot = "槽位",
-	total = "总计",
-	owned = "已拥有",
-	locked = "未解锁",
-	unlock = "解锁",
-}
-
-local GKEY = {}
-for k, v in pairs(GLOSS) do
-	GKEY[k] = v
-end
-
-local function glossify(s)
-	local changed = false
-	local out = string.gsub(s, "%a+", function(w)
-		local v = GKEY[string.lower(w)]
-		if v then
-			changed = true
-			return v
-		end
-		return w
-	end)
-	if not changed then
-		return s
-	end
-	return out
-end
+local MAX_LEN = 300
 
 local function cleanResult(txt)
 	txt = string.gsub(txt, "%s+", " ")
@@ -150,6 +30,7 @@ end
 
 local CACHE = {}
 local QUEUE = {}
+local QUEUED = {}
 local QUEUED = {}
 local running = false
 local ATTEMPTS = {}
@@ -172,7 +53,35 @@ local function urlEnc(s)
 	end))
 end
 
+local CJK_RANGES = {
+	{ 0x3400, 0x4DBF },
+	{ 0x4E00, 0x9FFF },
+	{ 0xF900, 0xFAFF },
+	{ 0x20000, 0x2FA1F },
+	{ 0x3000, 0x303F },
+	{ 0xFF00, 0xFFEF },
+}
 local function hasCJK(s)
+	if type(s) ~= "string" or s == "" then
+		return false
+	end
+	if not utf8 or not utf8.codes then
+		return string.find(s, "[\228-\233]") ~= nil
+	end
+	local ok, found = pcall(function()
+		for _, cp in utf8.codes(s) do
+			for i = 1, #CJK_RANGES do
+				local r = CJK_RANGES[i]
+				if cp >= r[1] and cp <= r[2] then
+					return true
+				end
+			end
+		end
+		return false
+	end)
+	if ok then
+		return found
+	end
 	return string.find(s, "[\228-\233]") ~= nil
 end
 
@@ -206,7 +115,7 @@ local lastErr = ""
 local failCount = 0
 
 local function gtxTranslate(host, text)
-	local url = "https://" .. host .. "/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=" .. urlEnc(text)
+	local url = "https://" .. host .. "/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=" .. urlEnc(text)
 	local ok, res = pcall(req, {
 		Url = url,
 		Method = "GET",
@@ -273,151 +182,19 @@ local function myMemoryTranslate(text)
 	return out, nil
 end
 
--- 走自建 Worker：约定返回 {ok=true, text="译文"}
-local function myApiTranslate(text, endpoint)
-	local ep = endpoint or MY_ENDPOINT
-	if ep == nil or ep == "" then
-		return nil, "未配置自建接口"
-	end
-	local url = ep .. "?sl=en&tl=zh-CN&q=" .. urlEnc(text)
-	local ok, res = pcall(req, {
-		Url = url,
-		Method = "GET",
-		Headers = { ["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
-	})
-	if not ok then
-		return nil, "自建请求异常"
-	end
-	if type(res) ~= "table" then
-		return nil, "自建无返回"
-	end
-	if res.StatusCode ~= 200 then
-		return nil, "自建 HTTP " .. tostring(res.StatusCode)
-	end
-	local ok2, data = pcall(function()
-		return HttpService:JSONDecode(res.Body)
-	end)
-	if not ok2 or type(data) ~= "table" then
-		return nil, "自建解析失败"
-	end
-	local out = data.text
-	-- 兼容 Worker 返回 Google 原始结构的情况（{ok=true, data=...}）
-	if type(out) ~= "string" or out == "" then
-		local d = data.data
-		if type(d) == "table" and type(d[1]) == "table" then
-			local parts = {}
-			for _, seg in ipairs(d[1]) do
-				if type(seg) == "table" and type(seg[1]) == "string" then
-					table.insert(parts, seg[1])
-				end
-			end
-			out = table.concat(parts)
-		end
-	end
-	if type(out) ~= "string" or out == "" then
-		return nil, "自建空结果"
-	end
-	out = cleanResult(out)
-	if looksBroken(out) then
-		return nil, "半中半英"
-	end
-	if not hasCJK(out) or out == text then
-		return nil, "自建未翻译"
-	end
-	return out, nil
-end
-
--- 批量走自建接口（POST JSON，无 URL 长度限制，一次最多 BATCH_SIZE 条）
-local epIndex = 1
-local epBad = {}
-local function nextEndpoint()
-	local n = #MY_ENDPOINTS
-	if n == 0 then
-		return nil
-	end
-	for _ = 1, n do
-		local url = MY_ENDPOINTS[epIndex]
-		epIndex = (epIndex % n) + 1
-		if url and url ~= "" and not epBad[url] then
-			return url
-		end
-	end
-	return nil
-end
-
-local function myBatchTranslate(texts)
-	local url = nextEndpoint()
-	if url == nil or #texts == 0 then
-		return nil
-	end
-	local list = {}
-	local back = {}
-	for i, t in ipairs(texts) do
-		if i > BATCH_SIZE then
-			break
-		end
-		local g = glossify(t)
-		table.insert(list, g)
-		back[g] = t
-	end
-	local okBody, body = pcall(function()
-		return HttpService:JSONEncode({ q = list, sl = "en", tl = "zh-CN" })
-	end)
-	if not okBody or type(body) ~= "string" then
-		return nil
-	end
-	local ok, res = pcall(req, {
-		Url = url,
-		Method = "POST",
-		Headers = {
-			["Content-Type"] = "application/json",
-			["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-		},
-		Body = body,
-	})
-	if not ok or type(res) ~= "table" or res.StatusCode ~= 200 then
-		-- 这个接口坏了就暂时不用它，其他接口顶上
-		epBad[url] = true
-		return nil
-	end
-	local ok2, data = pcall(function()
-		return HttpService:JSONDecode(res.Body)
-	end)
-	if not ok2 or type(data) ~= "table" or type(data.items) ~= "table" then
-		return nil
-	end
-	local out = {}
-	for _, it in ipairs(data.items) do
-		if type(it) == "table" and type(it.q) == "string" and type(it.text) == "string" and it.text ~= "" then
-			local orig = back[it.q] or it.q
-			out[orig] = cleanResult(it.text)
-		end
-	end
-	return out
-end
-
 local function apiTranslate(text)
-	-- 先把术语换成固定译名（Gold→金币），整句其余部分仍交给在线接口
-	local src = glossify(text)
-	-- 直连最快：手机直打 Google，少一跳；直连失败才绕自建 Worker
-	local zh, err = gtxTranslate("translate.googleapis.com", src)
+	local zh, err = gtxTranslate("translate.googleapis.com", text)
 	if zh then
 		return zh
 	end
 	lastErr = err or "未知"
 
-	zh, err = myApiTranslate(src)
+	zh, err = gtxTranslate("translate.google.com", text)
 	if zh then
 		return zh
 	end
 	lastErr = err or lastErr
-
-	zh, err = gtxTranslate("translate.google.com", src)
-	if zh then
-		return zh
-	end
-	lastErr = err or lastErr
-	zh, err = myMemoryTranslate(src)
+	zh, err = myMemoryTranslate(text)
 	if zh then
 		return zh
 	end
@@ -428,6 +205,13 @@ end
 local zRank
 
 local function enqueue(text, visible, obj)
+	if type(text) ~= "string" or text == "" then
+		return
+	end
+
+	if hasCJK(text) then
+		return
+	end
 	if QUEUED[text] or CACHE[text] or GAVE_UP[text] then
 		return
 	end
@@ -794,19 +578,8 @@ local function registerText(obj)
 		table.insert(knownList, obj)
 	end
 	hook(obj)
-	if running then
-		pcall(applyText, obj)
-	end
+	pcall(applyText, obj)
 end
-
--- 新界面冒出来时直接登记，不用再整棵树重扫
-PlayerGui.DescendantAdded:Connect(function(obj)
-	if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
-		task.defer(function()
-			registerText(obj)
-		end)
-	end
-end)
 
 local function scanBillboardTree(root)
 	local ok, list = pcall(function()
@@ -856,27 +629,6 @@ workspace.DescendantAdded:Connect(function(obj)
 		end)
 	end
 end)
-
--- 只套已有缓存，不发请求：重新开启时先把整屏一次性变中文，不用等网络
-local function applyCachedOnly()
-	for _, obj in ipairs(knownList) do
-		local t = obj.Text
-		if t ~= "" and obj:GetAttribute("ZH_Last") ~= t then
-			local key = string.gsub(t, "%s+", " ")
-			key = string.gsub(key, "^%s*(.-)%s*$", "%1")
-			local zh = CACHE[key]
-			if zh ~= nil and not looksBroken(zh) and zh ~= t then
-				if obj:GetAttribute("ZH_Orig") == nil then
-					obj:SetAttribute("ZH_Orig", t)
-				end
-				obj:SetAttribute("ZH_Last", zh)
-				pcall(function()
-					obj.Text = zh
-				end)
-			end
-		end
-	end
-end
 
 local function fastPass()
 	for i = #knownList, 1, -1 do
@@ -1172,6 +924,7 @@ for i, key in ipairs({ "all", "current", "later" }) do
 		chooseRange(key)
 	end)
 end
+
 rangeBtn.MouseButton1Click:Connect(function()
 	rangeList.Visible = not rangeList.Visible
 	if rangeList.Visible then
@@ -1254,11 +1007,7 @@ toggleBtn.MouseButton1Click:Connect(function()
 	if running then
 		toggleBtn.Text = "取消翻译"
 		toggleBtn.BackgroundColor3 = Color3.fromRGB(45, 90, 60)
-		-- 先用缓存把整屏刷成中文（瞬间完成），剩下的才排网络
-		pcall(applyCachedOnly)
-		task.spawn(function()
-			pcall(scanAll)
-		end)
+		scanAll()
 	else
 
 		toggleBtn.Text = "开始翻译"
@@ -1320,97 +1069,54 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
-local function recordFail(text)
-	failCount = failCount + 1
-	if string.find(lastErr, "429") or string.find(lastErr, "503") then
-		throttleUntil = os.clock() + 6
-	end
-	local n = (ATTEMPTS[text] or 0) + 1
-	ATTEMPTS[text] = n
-	if n >= MAX_TRIES then
-		GAVE_UP[text] = true
-		ATTEMPTS[text] = nil
-	else
-		table.insert(QUEUE, { t = text, p = 0, vis = false })
-	end
-end
-
-local function takeBatch(n)
-	local list = {}
-	for _ = 1, n do
-		local t = popBest()
-		if t == nil then
-			break
-		end
-		QUEUED[t] = nil
-		if CACHE[t] == nil then
-			table.insert(list, t)
-		end
-	end
-	return list
-end
-
-local function workerLoop(ep)
+local function workerLoop()
 	while true do
 		if #QUEUE == 0 or not running then
-			task.wait(0.05)
+			task.wait(0.15)
 		else
-			-- 一次只发一条：不攒批，谁先到谁先上屏
 			local text = popBest()
 			if text == nil then
-				task.wait(0.05)
+				task.wait(0.15)
 			else
 				QUEUED[text] = nil
-				if CACHE[text] == nil then
-					-- 这条只交给自己的那个接口
-					local src = glossify(text)
-					local zh, err = myApiTranslate(src, ep)
-					if zh == nil then
-						-- 自己那条挂了，才临时找别的地儿
-						lastErr = err or "接口失败"
-						zh = apiTranslate(text)
-					end
-					if zh ~= nil and zh ~= text and hasCJK(zh) and not looksBroken(zh) then
+				if hasCJK(text) then
+					updateStatus()
+				elseif CACHE[text] == nil then
+					local zh = apiTranslate(text)
+					if zh ~= nil and zh ~= text then
 						CACHE[text] = zh
 						ATTEMPTS[text] = nil
 					else
-						recordFail(text)
+						failCount = failCount + 1
+
+						if string.find(lastErr, "429") or string.find(lastErr, "503") then
+							throttleUntil = os.clock() + 6
+						end
+
+						local n = (ATTEMPTS[text] or 0) + 1
+						ATTEMPTS[text] = n
+						if n >= MAX_TRIES then
+							GAVE_UP[text] = true
+							ATTEMPTS[text] = nil
+						else
+							table.insert(QUEUE, { t = text, p = 0, vis = false })
+						end
 					end
 					updateStatus()
 				end
-				task.wait(0.006)
+				task.wait(reqGap())
 			end
 		end
 	end
 end
 
--- 预热：开局给每个接口打一枪，把冷启动提前消化掉，第一屏不卡
-for _, u in ipairs(MY_ENDPOINTS) do
-	task.spawn(function()
-		pcall(req, {
-			Url = u,
-			Method = "POST",
-			Headers = {
-				["Content-Type"] = "application/json",
-				["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-			},
-			Body = HttpService:JSONEncode({ q = { "OK", "Hi" }, sl = "en", tl = "zh-CN" }),
-		})
-	end)
-end
+task.spawn(workerLoop)
+task.spawn(workerLoop)
+task.spawn(workerLoop)
 
--- 三路固定分工：一个接口一条循环，各管各的队列消费
-for i = 1, math.min(3, #MY_ENDPOINTS) do
-	local ep = string.gsub(MY_ENDPOINTS[i], "/tb", "/t")
-	task.spawn(function()
-		workerLoop(ep)
-	end)
-end
-
--- 全树重扫只当兜底：2 秒一次（新界面走 DescendantAdded 自动登记）
 task.spawn(function()
 	while true do
-		task.wait(2)
+		task.wait(1)
 		if running then
 			pcall(scanAll)
 			pcall(scanNameplates)
@@ -1420,7 +1126,7 @@ end)
 
 task.spawn(function()
 	while true do
-		task.wait(0.25)
+		task.wait(0.1)
 		if running then
 			pcall(fastPass)
 		end
