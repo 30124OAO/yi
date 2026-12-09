@@ -1124,6 +1124,7 @@ bar.InputBegan:Connect(function(input)
 		dragOrigin = panel.Position
 	end
 end)
+
 UserInputService.InputChanged:Connect(function(input)
 	if not dragging then
 		return
