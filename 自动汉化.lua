@@ -1,5 +1,3 @@
---自动汉化
---脚本作者b站UID:647396778
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local UserInputService = game:GetService("UserInputService")
@@ -113,6 +111,8 @@ end
 
 local lastErr = ""
 local failCount = 0
+transmartOK = false
+tmGot = false
 
 local function gtxTranslate(host, text)
 	local url = "https://" .. host .. "/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=" .. urlEnc(text)
@@ -145,6 +145,200 @@ local function gtxTranslate(host, text)
 	local out = table.concat(parts)
 	if out == "" then
 		return nil, "空结果"
+	end
+	out = cleanResult(out)
+	if looksBroken(out) then
+		return nil, "半中半英"
+	end
+	if not hasCJK(out) or out == text then
+		return nil, "未翻译"
+	end
+	return out, nil
+end
+
+-- 限流冷却：429 时指数退避，冷却期间不发请求
+local rlStep = 0
+local function markRateLimited(code)
+	if code == 429 then
+		rlStep = math.min(rlStep + 1, 5)
+		local wait = math.min(60, 4 * (2 ^ rlStep))
+		throttleUntil = os.clock() + wait
+		lastErr = "HTTP 429 限流，冷却 " .. tostring(wait) .. "s"
+		return true
+	end
+	if code == 503 or code == 502 or code == 504 then
+		throttleUntil = os.clock() + 6
+		lastErr = "HTTP " .. tostring(code) .. " 冷却 6s"
+		return true
+	end
+	return false
+end
+
+-- 批量翻译：一次 POST 多条，减少请求数（429 主要来自请求太密）
+local GTX_HOSTS = { "translate.googleapis.com", "translate.google.com" }
+
+local function batchPick(item)
+	if type(item) ~= "table" then
+		return nil
+	end
+	if type(item[1]) == "string" then
+		return item[1]
+	end
+	if type(item[1]) == "table" and type(item[1][1]) == "string" then
+		return item[1][1]
+	end
+	return nil
+end
+
+local function gtxBatch(list)
+	if #list == 0 then
+		return {}
+	end
+	local bodyParts = {}
+	for _, t in ipairs(list) do
+		bodyParts[#bodyParts + 1] = "q=" .. urlEnc(t)
+	end
+	local body = table.concat(bodyParts, "&") .. "&sl=auto&tl=zh-CN&client=gtx&dt=t"
+	local out = {}
+	for _, host in ipairs(GTX_HOSTS) do
+		local ok, res = pcall(req, {
+			Url = "https://" .. host .. "/translate_a/t",
+			Method = "POST",
+			Headers = {
+				["Content-Type"] = "application/x-www-form-urlencoded",
+				["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+			},
+			Body = body,
+		})
+		if ok and type(res) == "table" then
+			if res.StatusCode == 429 then
+				markRateLimited(429)
+				return out
+			end
+			if res.StatusCode == 200 then
+				local ok2, data = pcall(function()
+					return HttpService:JSONDecode(res.Body)
+				end)
+				if ok2 and type(data) == "table" then
+					for i = 1, #list do
+						local raw = batchPick(data[i])
+						if raw ~= nil then
+							local zh = cleanResult(raw)
+							if zh ~= "" and not looksBroken(zh) and hasCJK(zh) then
+								out[list[i]] = zh
+							end
+						end
+					end
+					out.n = #list
+					out.ok = true
+					rlStep = 0
+					return out
+				end
+			elseif res.StatusCode >= 500 then
+				markRateLimited(res.StatusCode)
+			end
+		end
+	end
+	return out
+end
+
+-- 腾讯 Transmart：客户端直连（国内 IP 通常比 Cloudflare 出口更容易通）
+local TRANS_URL = "https://transmart.qq.com/api/imt"
+
+local function transmartBatch(list)
+	local out = {}
+	if #list == 0 then
+		return out
+	end
+	local body = HttpService:JSONEncode({
+		header = { fn = "auto_translation", client_key = "browser-chrome-120.0.0-Windows 10" },
+		type = "plain",
+		model_category = "normal",
+		source = { lang = "auto", text_list = list },
+		target = { lang = "zh" },
+	})
+	local ok, res = pcall(req, {
+		Url = TRANS_URL,
+		Method = "POST",
+		Headers = {
+			["Content-Type"] = "application/json",
+			["Referer"] = "https://transmart.qq.com/",
+			["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+		},
+		Body = body,
+	})
+	if not ok or type(res) ~= "table" then
+		lastErr = "Transmart 请求异常"
+		return out
+	end
+	if res.StatusCode == 429 then
+		markRateLimited(429)
+		return out
+	end
+	if res.StatusCode ~= 200 then
+		lastErr = "Transmart HTTP " .. tostring(res.StatusCode)
+		return out
+	end
+	local ok2, data = pcall(function()
+		return HttpService:JSONDecode(res.Body)
+	end)
+	if not ok2 or type(data) ~= "table" or type(data.auto_translation) ~= "table" then
+		lastErr = "Transmart 解析失败"
+		return out
+	end
+	transmartOK = true
+	for i = 1, #list do
+		local raw = data.auto_translation[i]
+		if type(raw) == "string" then
+			local zh = cleanResult(raw)
+			if zh ~= "" and not looksBroken(zh) and hasCJK(zh) and zh ~= list[i] then
+				out[list[i]] = zh
+			end
+		end
+	end
+	return out
+end
+
+local function transmartOne(text)
+	local got = transmartBatch({ text })
+	return got[text]
+end
+
+local function youdaoTranslate(text)
+	local url = "https://fanyi.youdao.com/translate?&doctype=json&type=AUTO&i=" .. urlEnc(text)
+	local ok, res = pcall(req, {
+		Url = url,
+		Method = "GET",
+		Headers = { ["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
+	})
+	if not ok or type(res) ~= "table" then
+		return nil, "有道请求异常"
+	end
+	if res.StatusCode == 429 then
+		return nil, "HTTP 429"
+	end
+	if res.StatusCode ~= 200 then
+		return nil, "HTTP " .. tostring(res.StatusCode)
+	end
+	local ok2, data = pcall(function()
+		return HttpService:JSONDecode(res.Body)
+	end)
+	if not ok2 or type(data) ~= "table" or type(data.translateResult) ~= "table" then
+		return nil, "有道解析失败"
+	end
+	local parts = {}
+	for _, row in ipairs(data.translateResult) do
+		if type(row) == "table" then
+			for _, seg in ipairs(row) do
+				if type(seg) == "table" and type(seg.tgt) == "string" then
+					table.insert(parts, seg.tgt)
+				end
+			end
+		end
+	end
+	local out = table.concat(parts)
+	if out == "" then
+		return nil, "有道空结果"
 	end
 	out = cleanResult(out)
 	if looksBroken(out) then
@@ -228,13 +422,25 @@ local function workerTranslate(text)
 end
 
 local function apiTranslate(text)
-	local zh, err = workerTranslate(text)
+	local zh = workerTranslate(text)
 	if zh then
 		return zh
 	end
 	lastErr = err or "自建接口失败"
 
+	zh = transmartOne(text)
+	if zh ~= nil and zh ~= text then
+		return zh
+	end
+	lastErr = lastErr
+
 	zh, err = gtxTranslate("translate.googleapis.com", text)
+	if zh then
+		return zh
+	end
+	lastErr = err or lastErr
+
+	zh, err = youdaoTranslate(text)
 	if zh then
 		return zh
 	end
@@ -1074,6 +1280,9 @@ end
 local function updateStatus()
 	local txt = (running and "翻译中" or "已停止") .. " · 缓存 " .. cacheCount()
 		.. " · 待译 " .. #QUEUE .. " · 失败 " .. failCount
+	if os.clock() < throttleUntil then
+		txt = txt .. " · 限流冷却 " .. string.format("%.0f", throttleUntil - os.clock()) .. "s"
+	end
 	if failCount > 0 and lastErr ~= "" then
 		txt = txt .. " (" .. lastErr .. ")"
 	end
@@ -1084,6 +1293,11 @@ toggleBtn.MouseButton1Click:Connect(function()
 	running = not running
 	if running then
 		toggleBtn.Text = "取消翻译"
+		GAVE_UP = {}
+		ATTEMPTS = {}
+		failCount = 0
+		rlStep = 0
+		throttleUntil = os.clock() + 2
 		toggleBtn.BackgroundColor3 = Color3.fromRGB(45, 90, 60)
 		scanAll()
 	else
@@ -1147,7 +1361,7 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
-local BATCH = 12
+local BATCH = 6
 
 local function workerBatch(list)
 	local order = { workerGood }
@@ -1211,10 +1425,30 @@ local function takeBatch(n)
 	return out
 end
 
+local function isLimitErr(e)
+	if e == nil then
+		return false
+	end
+	return string.find(e, "429") ~= nil or string.find(e, "502") ~= nil
+		or string.find(e, "503") ~= nil or string.find(e, "504") ~= nil
+		or string.find(e, "超时") ~= nil or string.find(e, "冷却") ~= nil
+end
+
+local function requeue(text, pri)
+	if QUEUED[text] then
+		return
+	end
+	QUEUED[text] = true
+	table.insert(QUEUE, { t = text, p = pri, vis = false })
+end
+
 local function workerLoop()
 	while true do
 		if #QUEUE == 0 or not running then
 			task.wait(0.15)
+		elseif os.clock() < throttleUntil then
+			updateStatus()
+			task.wait(0.2)
 		else
 			local batch = takeBatch(BATCH)
 			if #batch == 0 then
@@ -1222,6 +1456,12 @@ local function workerLoop()
 				task.wait(reqGap())
 			else
 				local got = workerBatch(batch)
+				if next(got) == nil then
+					transmartOK = false
+					got = transmartBatch(batch)
+					tmGot = transmartOK
+					transmartOK = false
+				end
 				local miss = {}
 				for i = 1, #batch do
 					local t = batch[i]
@@ -1233,26 +1473,52 @@ local function workerLoop()
 						miss[#miss + 1] = t
 					end
 				end
+
+				-- 批量兜底：一次 POST 多条，比逐条 GET 少几十倍请求
+				if #miss > 0 and os.clock() >= throttleUntil then
+					local gb = gtxBatch(miss)
+					if gb.ok and #miss > 0 then
+						local left = {}
+						for i = 1, #miss do
+							local t = miss[i]
+							if gb[t] ~= nil and gb[t] ~= t then
+								CACHE[t] = gb[t]
+								ATTEMPTS[t] = nil
+							elseif CACHE[t] == nil then
+								left[#left + 1] = t
+							end
+						end
+						miss = left
+					end
+				end
 				updateStatus()
+
 				for i = 1, #miss do
 					local text = miss[i]
 					if CACHE[text] == nil then
-						local zh2 = apiTranslate(text)
-						if zh2 ~= nil and zh2 ~= text then
-							CACHE[text] = zh2
-							ATTEMPTS[text] = nil
+						if os.clock() < throttleUntil then
+							requeue(text, 1)
 						else
-							failCount = failCount + 1
-							if string.find(lastErr, "429") or string.find(lastErr, "503") then
-								throttleUntil = os.clock() + 6
-							end
-							local n = (ATTEMPTS[text] or 0) + 1
-							ATTEMPTS[text] = n
-							if n >= MAX_TRIES then
-								GAVE_UP[text] = true
+							local zh2 = apiTranslate(text)
+							if zh2 ~= nil and zh2 ~= text then
+								CACHE[text] = zh2
 								ATTEMPTS[text] = nil
 							else
-								table.insert(QUEUE, { t = text, p = 0, vis = false })
+								local lim = isLimitErr(lastErr)
+								if lim then
+									markRateLimited(429)
+									requeue(text, 1)
+								else
+									failCount = failCount + 1
+									local n = (ATTEMPTS[text] or 0) + 1
+									ATTEMPTS[text] = n
+									if n >= MAX_TRIES then
+										GAVE_UP[text] = true
+										ATTEMPTS[text] = nil
+									else
+										requeue(text, 0)
+									end
+								end
 							end
 						end
 					end
@@ -1264,8 +1530,6 @@ local function workerLoop()
 	end
 end
 
-task.spawn(workerLoop)
-task.spawn(workerLoop)
 task.spawn(workerLoop)
 
 task.spawn(function()
