@@ -110,12 +110,22 @@ local SERVER_1 = "钻探至地球核心"
 local SERVER_2 = "地球"
 local currentServerName = ""
 
+frag.srvNameClean = function(raw)
+	local c = raw
+	c = c:gsub("[\240-\244][\128-\191][\128-\191][\128-\191]", "")
+	c = c:gsub("\239\184[\128-\191]", "")
+	c = c:gsub("\226\128\139", "")
+	c = c:gsub("\194\160", " ")
+	c = c:gsub("\227\128\128", " ")
+	c = string.match(c, "^%s*(.-)%s*$") or c
+	return c
+end
+
 local function srvMode()
 	local raw = currentServerName
 	if not raw or raw == "" then return 1 end
-	local clean = raw:gsub("\226\128\139", ""):gsub("\194\160", " "):gsub("\227\128\128", " ")
-	clean = string.match(clean, "^%s*(.-)%s*$") or clean
-	-- 方案二必须严格等于「地球」；带「核心」或其他情况一律走方案一
+	local clean = frag.srvNameClean(raw)
+	-- 只认服务器名称：去符号后必须正好是「地球」才算方案二，其余全部方案一
 	if clean == SERVER_2 then return 2 end
 	return 1
 end
@@ -127,7 +137,11 @@ task.spawn(function()
 		pcall(function()
 			local info = MarketplaceService:GetProductInfo(game.PlaceId)
 			if info and info.Name and tostring(info.Name) ~= "" then
-				currentServerName = tostring(info.Name)
+				local nm = tostring(info.Name)
+				if nm ~= currentServerName then
+					print("[模式] 服务器名称: " .. nm .. " → " .. ((frag.srvNameClean(nm) == SERVER_2) and "方案二（地球）" or "方案一"))
+				end
+				currentServerName = nm
 				gotName = true
 			end
 		end)
