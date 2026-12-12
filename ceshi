@@ -125,8 +125,9 @@ local function srvMode()
 	local raw = currentServerName
 	if not raw or raw == "" then return 1 end
 	local clean = frag.srvNameClean(raw)
-	-- 只认服务器名称：去符号后必须正好是「地球」才算方案二，其余全部方案一
-	if clean == SERVER_2 then return 2 end
+	-- 宽松包含：含「核心」一律方案一（同时含地球+核心也走方案一）；只含「地球」走方案二
+	if string.find(clean, "核心", 1, true) then return 1 end
+	if string.find(clean, "地球", 1, true) then return 2 end
 	return 1
 end
 
@@ -139,7 +140,8 @@ task.spawn(function()
 			if info and info.Name and tostring(info.Name) ~= "" then
 				local nm = tostring(info.Name)
 				if nm ~= currentServerName then
-					print("[模式] 服务器名称: " .. nm .. " → " .. ((frag.srvNameClean(nm) == SERVER_2) and "方案二（地球）" or "方案一"))
+					currentServerName = nm
+					print("[模式] 服务器名称: " .. nm .. " → " .. ((srvMode() == 2) and "方案二（地球）" or "方案一（核心/其他）"))
 				end
 				currentServerName = nm
 				gotName = true
