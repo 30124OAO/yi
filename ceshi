@@ -56,6 +56,195 @@ local lobbyLockUntil = 0
 local defaultGravity = workspace.Gravity
 if defaultGravity <= 1 then defaultGravity = 196.2 end
 
+-- ===== 重要通知弹窗 =====
+do
+	local NOTICE_PATH = "DrillNotice.txt"
+	local function noticeSeen()
+		local ok, v = pcall(function()
+			if type(isfile) ~= "function" or not isfile(NOTICE_PATH) then
+				return false
+			end
+			local raw = readfile(NOTICE_PATH)
+			return type(raw) == "string" and string.find(raw, "notice=1", 1, true) ~= nil
+		end)
+		return (ok and v) == true
+	end
+	if noticeSeen() then
+		print("[通知] 已跳过：DrillNotice.txt 里是 notice=1（之前勾选过不再提示）")
+	else
+		print("[通知] 现在弹出重要通知")
+	end
+	if not noticeSeen() then
+		task.spawn(function()
+			local sg = Instance.new("ScreenGui")
+			sg.Name = "DrillNoticeGui"
+			sg.ResetOnSpawn = false
+			sg.IgnoreGuiInset = true
+			sg.DisplayOrder = 9999
+			sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+			local parent = nil
+			pcall(function()
+				if type(gethui) == "function" then
+					parent = gethui()
+				end
+			end)
+			if not parent then
+				pcall(function()
+					parent = game:GetService("CoreGui")
+				end)
+			end
+			if not parent then
+				parent = LP:FindFirstChild("PlayerGui") or LP:WaitForChild("PlayerGui", 10)
+			end
+			if not parent then
+				return
+			end
+			sg.Parent = parent
+
+			local frame = Instance.new("Frame")
+			frame.Name = "Panel"
+			frame.AnchorPoint = Vector2.new(0.5, 0.5)
+			frame.Position = UDim2.new(0.5, 0, 0.5, 0)
+			frame.Size = UDim2.fromOffset(400, 246)
+			frame.BackgroundColor3 = Color3.fromRGB(28, 30, 36)
+			frame.BorderSizePixel = 0
+			frame.ZIndex = 10
+			frame.Parent = sg
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0, 12)
+			corner.Parent = frame
+			local stroke = Instance.new("UIStroke")
+			stroke.Color = Color3.fromRGB(255, 255, 255)
+			stroke.Transparency = 0.72
+			stroke.Thickness = 1
+			stroke.Parent = frame
+
+			local title = Instance.new("TextLabel")
+			title.Name = "Title"
+			title.Position = UDim2.new(0, 16, 0, 14)
+			title.Size = UDim2.new(1, -32, 0, 30)
+			title.BackgroundTransparency = 1
+			title.Font = Enum.Font.GothamBold
+			title.Text = "重要通知"
+			title.TextColor3 = Color3.fromRGB(255, 255, 255)
+			title.TextSize = 20
+			title.TextXAlignment = Enum.TextXAlignment.Center
+			title.ZIndex = 11
+			title.Parent = frame
+
+			local body = Instance.new("TextLabel")
+			body.Name = "Body"
+			body.Position = UDim2.new(0, 18, 0, 54)
+			body.Size = UDim2.new(1, -36, 0, 62)
+			body.BackgroundTransparency = 1
+			body.Font = Enum.Font.Gotham
+			body.Text = "此脚本已更新通用脚本，可前往脚本作者哔哩哔哩主页最新视频一键三连即可领取"
+			body.TextColor3 = Color3.fromRGB(226, 228, 234)
+			body.TextSize = 15
+			body.TextWrapped = true
+			body.TextYAlignment = Enum.TextYAlignment.Top
+			body.ZIndex = 11
+			body.Parent = frame
+
+			local okBtn = Instance.new("TextButton")
+			okBtn.Name = "OkBtn"
+			okBtn.Position = UDim2.new(0, 18, 0, 126)
+			okBtn.Size = UDim2.new(1, -36, 0, 38)
+			okBtn.BackgroundColor3 = Color3.fromRGB(48, 122, 245)
+			okBtn.BorderSizePixel = 0
+			okBtn.Font = Enum.Font.GothamBold
+			okBtn.Text = "好的，明白了"
+			okBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+			okBtn.TextSize = 16
+			okBtn.ZIndex = 11
+			okBtn.Parent = frame
+			local okCorner = Instance.new("UICorner")
+			okCorner.CornerRadius = UDim.new(0, 8)
+			okCorner.Parent = okBtn
+
+			local row = Instance.new("TextButton")
+			row.Name = "NoTipRow"
+			row.Position = UDim2.new(0, 18, 0, 176)
+			row.Size = UDim2.new(1, -36, 0, 30)
+			row.BackgroundTransparency = 1
+			row.Text = ""
+			row.ZIndex = 11
+			row.Parent = frame
+
+			local box = Instance.new("TextButton")
+			box.Name = "NoTipBox"
+			box.AnchorPoint = Vector2.new(0, 0.5)
+			box.Position = UDim2.new(0, 0, 0.5, 0)
+			box.Size = UDim2.fromOffset(22, 22)
+			box.BackgroundColor3 = Color3.fromRGB(52, 55, 64)
+			box.BorderSizePixel = 0
+			box.Text = ""
+			box.Font = Enum.Font.GothamBold
+			box.TextColor3 = Color3.fromRGB(255, 255, 255)
+			box.TextSize = 15
+			box.ZIndex = 12
+			box.Parent = row
+			local boxCorner = Instance.new("UICorner")
+			boxCorner.CornerRadius = UDim.new(0, 5)
+			boxCorner.Parent = box
+			local boxStroke = Instance.new("UIStroke")
+			boxStroke.Color = Color3.fromRGB(255, 255, 255)
+			boxStroke.Transparency = 0.7
+			boxStroke.Thickness = 1
+			boxStroke.Parent = box
+
+			local lbl = Instance.new("TextButton")
+			lbl.Name = "NoTipLabel"
+			lbl.AutoButtonColor = false
+			lbl.BorderSizePixel = 0
+			lbl.Position = UDim2.new(0, 30, 0, 0)
+			lbl.Size = UDim2.new(1, -30, 1, 0)
+			lbl.BackgroundTransparency = 1
+			lbl.Font = Enum.Font.Gotham
+			lbl.Text = "不再提示"
+			lbl.TextColor3 = Color3.fromRGB(200, 203, 210)
+			lbl.TextSize = 15
+			lbl.TextXAlignment = Enum.TextXAlignment.Left
+			lbl.ZIndex = 12
+			lbl.Parent = row
+
+			local checked = false
+			local function paint()
+				if checked then
+					box.BackgroundColor3 = Color3.fromRGB(46, 200, 112)
+					box.Text = "✓"
+				else
+					box.BackgroundColor3 = Color3.fromRGB(52, 55, 64)
+					box.Text = ""
+				end
+			end
+			local lastToggle = -99
+			local function toggle()
+				if os.clock() - lastToggle < 0.15 then
+					return
+				end
+				lastToggle = os.clock()
+				checked = not checked
+				paint()
+				pcall(function()
+					if type(writefile) == "function" then
+						writefile(NOTICE_PATH, checked and "notice=1\n" or "notice=0\n")
+					end
+				end)
+			end
+			row.Activated:Connect(toggle)
+			box.Activated:Connect(toggle)
+			lbl.Activated:Connect(toggle)
+
+			okBtn.Activated:Connect(function()
+				pcall(function()
+					sg:Destroy()
+				end)
+			end)
+		end)
+	end
+end
+-- ===== 重要通知弹窗结束 =====
 
 local function setAllPromptDurationZero()
 	for _, prompt in ipairs(workspace:GetDescendants()) do
@@ -104,7 +293,7 @@ setAllPromptDurationZero()
 local dead = false
 local runLoop = nil
 local moveActive = false
-local noclipConn = nil
+local heightConn = nil
 
 local SERVER_1 = "钻探至地球核心"
 local SERVER_2 = "地球"
@@ -131,22 +320,96 @@ local function srvMode()
 	return 1
 end
 
--- 服务器名轮询：没取到就一直取；取到方案二（地球）才切方案二，否则按方案一跑
-task.spawn(function()
-	local gotName = false
-	while not dead do
+-- ===== 服务器名检测 =====
+-- 说明：Roblox 客户端没有「服务器名」这个接口，所以按优先级去抓真实名称：
+--  1) 游戏自己放进 ReplicatedStorage 的服名/房名（StringValue/属性，值里带「核心」或「地球」）
+--  2) 玩家界面上当前真正能看到的文字（含「核心」或「地球」，隐藏/透明的都排除）
+--  3) 前两个都抓不到，才退回地图名，保证一定有个值可用
+frag.srvNameDetect = function()
+	local KEYS = { "服务器", "伺服器", "服名", "区服", "房间", "房名", "房间名", "server", "servername", "server_name", "room", "roomname", "room_name", "map", "mapname", "地图", "场景" }
+	local found, src = nil, nil
+	local function keyed(n)
+		local low = string.lower(tostring(n))
+		for _, k in ipairs(KEYS) do
+			if string.find(low, string.lower(k), 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+	local function hit(v)
+		local c = frag.srvNameClean(tostring(v or ""))
+		if #c >= 2 and #c <= 60 and (string.find(c, "核心", 1, true) or string.find(c, "地球", 1, true)) then
+			return c
+		end
+		return nil
+	end
+	pcall(function()
+		local rs = game:GetService("ReplicatedStorage")
+		local n = 0
+		for _, d in ipairs(rs:GetDescendants()) do
+			if found then break end
+			n = n + 1
+			if n > 20000 then break end
+			if d:IsA("StringValue") and keyed(d.Name) then
+				local c = hit(d.Value)
+				if c then
+					found, src = c, "StringValue " .. tostring(d:GetFullName())
+				end
+			end
+		end
+	end)
+	if not found then
+		pcall(function()
+			local pg = LP:FindFirstChildOfClass("PlayerGui")
+			if not pg then return end
+			for _, d in ipairs(pg:GetDescendants()) do
+				if found then break end
+				if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+					local vis = d.Visible
+					local par = d.Parent
+					while par and par ~= pg do
+						if par:IsA("GuiObject") and not par.Visible then vis = false end
+						if par:IsA("ScreenGui") and not par.Enabled then vis = false end
+						par = par.Parent
+					end
+					if vis and (d.TextTransparency or 0) < 0.5 then
+						local c = hit(d.Text)
+						if c then
+							found, src = c, "界面文字 " .. tostring(d:GetFullName())
+						end
+					end
+				end
+			end
+		end)
+	end
+	if not found then
 		pcall(function()
 			local info = MarketplaceService:GetProductInfo(game.PlaceId)
 			if info and info.Name and tostring(info.Name) ~= "" then
-				local nm = tostring(info.Name)
-				if nm ~= currentServerName then
-					currentServerName = nm
-					print("[模式] 服务器名称: " .. nm .. " → " .. ((srvMode() == 2) and "方案二（地球）" or "方案一（核心/其他）"))
-				end
-				currentServerName = nm
-				gotName = true
+				found, src = tostring(info.Name), "地图名兜底"
 			end
 		end)
+	end
+	return found, src
+end
+
+-- 服务器名轮询：先按真实服名判，抓不到才用地图名兜底；取到方案二（地球）才切方案二，否则按方案一跑
+task.spawn(function()
+	local gotName = false
+	while not dead do
+		local nm, src = nil, nil
+		pcall(function()
+			nm, src = frag.srvNameDetect()
+		end)
+		if nm and tostring(nm) ~= "" then
+			local nmS = tostring(nm)
+			if nmS ~= currentServerName then
+				currentServerName = nmS
+				print("[模式] 服务器名: " .. nmS .. "（来源: " .. tostring(src) .. "）→ " .. ((srvMode() == 2) and "方案二（地球）" or "方案一（核心/其他）"))
+			end
+			gotName = true
+		end
 		if gotName then
 			task.wait(30)
 		else
@@ -2238,7 +2501,7 @@ frag.cloud = (function()
 		repo = "ceshi2",
 		path = "rank.json",
 		branch = "main",
-		token = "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",
+		token = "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",
 		sha = nil,
 	}
 	local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -2333,13 +2596,27 @@ frag.cloud = (function()
 		return string.format("https://api.github.com/repos/%s/%s/contents/%s", CFG.owner, CFG.repo, CFG.path)
 	end
 
+	local function pullRaw()
+		local url = string.format("https://raw.githubusercontent.com/%s/%s/%s/%s?t=%s", CFG.owner, CFG.repo, CFG.branch, CFG.path, tostring(os.time()))
+		local res, code = req({ Url = url, Method = "GET" })
+		if not res or code ~= 200 or type(res.Body) ~= "string" or #res.Body < 2 then
+			return nil
+		end
+		local ok, body = pcall(HS.JSONDecode, HS, res.Body)
+		if not ok or type(body) ~= "table" or type(body.users) ~= "table" then
+			return nil
+		end
+		return body.users
+	end
+
 	local function pull()
 		local res, code = req({
 			Url = apiUrl() .. "?ref=" .. CFG.branch .. "&t=" .. tostring(os.time()),
 			Method = "GET",
 		})
 		if not res or code ~= 200 or type(res.Body) ~= "string" then
-			return nil
+			-- token 失效或被限流时改走 raw 直链（raw 不需要鉴权），榜单照样读得到
+			return pullRaw()
 		end
 		local ok, data = pcall(HS.JSONDecode, HS, res.Body)
 		if not ok or type(data) ~= "table" then
@@ -3965,86 +4242,6 @@ LP.CharacterAdded:Connect(function(ch)
 end)
 if LP.Character then bindCharacter(LP.Character) end
 
-frag.wallSaved = setmetatable({}, { __mode = "k" })
-frag.wallDone = false
-frag.wallConn = nil
-frag.wallScanAt = 0
-frag.terSaved = nil
-
-frag.killSelfPart = function(d)
-	local ch0 = LP.Character
-	if not ch0 then
-		return false
-	end
-	local okS, r0 = pcall(function()
-		return d:IsDescendantOf(ch0)
-	end)
-	return okS and r0 == true
-end
-
-frag.killOnePart = function(d)
-	if not (d:IsA("BasePart") and d.CanCollide) then
-		return
-	end
-	if frag.killSelfPart(d) then
-		return
-	end
-	frag.wallSaved[d] = true
-	d.CanCollide = false
-end
-
-local function setNoclip(state)
-	pcall(function()
-		if state then
-			local nowS = os.clock()
-			if frag.wallDone and (nowS - (frag.wallScanAt or 0)) < 3 then
-				return
-			end
-			frag.wallDone = true
-			frag.wallScanAt = nowS
-			pcall(function()
-				local ter = workspace.Terrain
-				if ter then
-					if frag.terSaved == nil then
-						frag.terSaved = ter.CanCollide
-					end
-					ter.CanCollide = false
-				end
-			end)
-			for _, d in ipairs(workspace:GetDescendants()) do
-				frag.killOnePart(d)
-			end
-			if frag.wallConn == nil then
-				frag.wallConn = workspace.DescendantAdded:Connect(function(d)
-					pcall(frag.killOnePart, d)
-				end)
-			end
-		else
-			if frag.wallConn then
-				pcall(function()
-					frag.wallConn:Disconnect()
-				end)
-				frag.wallConn = nil
-			end
-			for pp in pairs(frag.wallSaved) do
-				pcall(function()
-					pp.CanCollide = true
-				end)
-			end
-			frag.wallSaved = setmetatable({}, { __mode = "k" })
-			pcall(function()
-				local ter = workspace.Terrain
-				if ter and frag.terSaved ~= nil then
-					ter.CanCollide = frag.terSaved
-				end
-			end)
-			frag.terSaved = nil
-			frag.wallDone = false
-			frag.wallScanAt = 0
-		end
-	end)
-end
-
 local function killCharacter()
 	moveActive = false
 	chestBusy = false
@@ -4072,11 +4269,10 @@ local function killCharacter()
 		scanConn:Disconnect()
 		scanConn = nil
 	end
-	if noclipConn then
-		noclipConn:Disconnect()
-		noclipConn = nil
+	if heightConn then
+		heightConn:Disconnect()
+		heightConn = nil
 	end
-	setNoclip(false)
 	pcall(function()
 		statusText.Text = "正在返回大厅"
 	end)
@@ -4324,9 +4520,7 @@ local function startMoveTask()
 	hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
 	hrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
 
-	local lastNoclip = 0
-	noclipConn = RunService.Heartbeat:Connect(function()
-		local now = os.clock()
+	heightConn = RunService.Heartbeat:Connect(function()
 		-- 高度锁：每帧检查，只要不在传送开箱过程中就压回 -7.891
 		if hrp and scriptRunning and not teleporting and srvMode() ~= 1 then
 			local p = hrp.Position
@@ -4338,9 +4532,6 @@ local function startMoveTask()
 				end)
 			end
 		end
-		if now - lastNoclip < 0.15 then return end
-		lastNoclip = now
-		setNoclip(true)
 	end)
 
 	local function looseChestNear(pos)
@@ -4754,10 +4945,9 @@ if gotChest then
 		task.wait(MOVE_CHUNK_WAIT)
 	end
 
-	if noclipConn then
-		noclipConn:Disconnect()
-		noclipConn = nil
-		setNoclip(false)
+	if heightConn then
+		heightConn:Disconnect()
+		heightConn = nil
 	end
 	moveActive = false
 	chestBusy = false
@@ -5438,11 +5628,10 @@ local function disableMain()
 		scanConn:Disconnect()
 		scanConn = nil
 	end
-	if noclipConn then
-		noclipConn:Disconnect()
-		noclipConn = nil
+	if heightConn then
+		heightConn:Disconnect()
+		heightConn = nil
 	end
-	setNoclip(false)
 	loopBeat = 0
 	if watchConn then
 		watchConn:Disconnect()
@@ -5549,14 +5738,12 @@ end)
 closeBtn.Activated:Connect(function()
 	dead = true
 	disableMain()
-	pcall(setNoclip, false)
 	pcall(function() gui:Destroy() end)
 end)
 
 gui.Destroying:Connect(function()
 	dead = true
 	disableMain()
-	pcall(setNoclip, false)
 end)
 
 task.spawn(function()
@@ -5626,5 +5813,46 @@ task.spawn(function()
 			end
 		end
 		task.wait(30)
+	end
+end)
+
+
+-- ===== 在线诊断（临时排查用，问题确认后可删）=====
+task.spawn(function()
+	while true do
+		task.wait(2)
+		if dead then
+			break
+		end
+		if scriptRunning then
+			pcall(function()
+				local ch = LP.Character
+				local r = ch and ch:FindFirstChild("HumanoidRootPart")
+				local hh = ch and ch:FindFirstChildOfClass("Humanoid")
+				local mode = srvMode()
+				print(string.format(
+					"[诊断] 判定=%s | 服务器名=%s | 角色部件=%s | Z=%s（方案一需要>=%s）| 血量=%s | move=%s chest=%s tp=%s sending=%s",
+					(mode == 2) and "方案二" or "方案一",
+					(currentServerName ~= "" and currentServerName or "还没取到"),
+					r and "有" or "无",
+					r and string.format("%.2f", r.Position.Z) or "无",
+					tostring(Z_LIMIT),
+					hh and tostring(math.floor(hh.Health)) or "无",
+					tostring(moveActive), tostring(chestBusy), tostring(teleporting), tostring(frag.sending)
+				))
+				if mode == 1 then
+					touchCacheList()
+					local cur = currentTouchModel()
+					print("[诊断] 方案一：触摸模型候选数=" .. tostring(#touchCache)
+						.. " | 已站在候选上=" .. tostring(cur ~= nil)
+						.. " | Z 是否达标=" .. tostring(r ~= nil and r.Position.Z >= Z_LIMIT))
+				else
+					print("[诊断] 方案二：会不会开始移动="
+						.. tostring((not moveActive) and (not chestBusy) and (not teleporting) and (not frag.sending)))
+				end
+			end)
+		else
+			print("[诊断] 脚本未开启（scriptRunning=false）")
+		end
 	end
 end)
