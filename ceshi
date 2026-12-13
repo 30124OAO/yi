@@ -314,9 +314,11 @@ local function srvMode()
 	local raw = currentServerName
 	if not raw or raw == "" then return 1 end
 	local clean = frag.srvNameClean(raw)
-	-- 宽松包含：含「核心」一律方案一（同时含地球+核心也走方案一）；只含「地球」走方案二
-	if string.find(clean, "核心", 1, true) then return 1 end
-	if string.find(clean, "地球", 1, true) then return 2 end
+	-- 宽松包含：中文名和英文名都认
+	-- 核心 / core → 方案一；地球 / earth → 方案二；都不含 → 方案一
+	local low = string.lower(clean)
+	if string.find(clean, "核心", 1, true) or string.find(low, "core", 1, true) then return 1 end
+	if string.find(clean, "地球", 1, true) or string.find(low, "earth", 1, true) then return 2 end
 	return 1
 end
 
@@ -5813,46 +5815,5 @@ task.spawn(function()
 			end
 		end
 		task.wait(30)
-	end
-end)
-
-
--- ===== 在线诊断（临时排查用，问题确认后可删）=====
-task.spawn(function()
-	while true do
-		task.wait(2)
-		if dead then
-			break
-		end
-		if scriptRunning then
-			pcall(function()
-				local ch = LP.Character
-				local r = ch and ch:FindFirstChild("HumanoidRootPart")
-				local hh = ch and ch:FindFirstChildOfClass("Humanoid")
-				local mode = srvMode()
-				print(string.format(
-					"[诊断] 判定=%s | 服务器名=%s | 角色部件=%s | Z=%s（方案一需要>=%s）| 血量=%s | move=%s chest=%s tp=%s sending=%s",
-					(mode == 2) and "方案二" or "方案一",
-					(currentServerName ~= "" and currentServerName or "还没取到"),
-					r and "有" or "无",
-					r and string.format("%.2f", r.Position.Z) or "无",
-					tostring(Z_LIMIT),
-					hh and tostring(math.floor(hh.Health)) or "无",
-					tostring(moveActive), tostring(chestBusy), tostring(teleporting), tostring(frag.sending)
-				))
-				if mode == 1 then
-					touchCacheList()
-					local cur = currentTouchModel()
-					print("[诊断] 方案一：触摸模型候选数=" .. tostring(#touchCache)
-						.. " | 已站在候选上=" .. tostring(cur ~= nil)
-						.. " | Z 是否达标=" .. tostring(r ~= nil and r.Position.Z >= Z_LIMIT))
-				else
-					print("[诊断] 方案二：会不会开始移动="
-						.. tostring((not moveActive) and (not chestBusy) and (not teleporting) and (not frag.sending)))
-				end
-			end)
-		else
-			print("[诊断] 脚本未开启（scriptRunning=false）")
-		end
 	end
 end)
