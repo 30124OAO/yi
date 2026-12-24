@@ -1,5 +1,9 @@
 local CFG = {
 	CONTAINER_NAMES = { "Pickups", "Pickup", "PickUps" },
+	GIFT_ON_SIGHT = true,
+	GIFT_CONTAINER = "Gifts",
+	GIFT_NAME = "Gift",
+	GIFT_BLACKLIST_TRIES = 3,
 	MAP_NAME = "Map",
 	MAP_PICK = "largest",
 	MAP_CHILD = nil,
@@ -34,7 +38,7 @@ local CFG = {
 	DROP_RECT_MAX = 40,
 	DROP_ARRIVE_WAIT = 0.6,
 	DEBUG_DROP = false,
-	DROP_OFFSET = Vector3.new(0, -6.78, 0),
+	DROP_OFFSET = Vector3.new(0, -6.78, 7.58),
 	DROP_ON_EMPTY = true,
 	EMPTY_ROUNDS = 4,
 	DROP_ON_STOP = true,
@@ -43,7 +47,8 @@ local CFG = {
 	DOWN_PATH = "Lift/Down",
 	DOWN_EMPTY_ROUNDS = 1,
 	DOWN_COOLDOWN = 0,
-	DOWN_TELEPORT = false,
+	DOWN_TELEPORT = true,
+	DOWN_RETURN = true,
 	DOWN_PRESS = 3,
 	EMERGENCY_BY_UI = true,
 	EMERGENCY_AT = 1,
@@ -133,6 +138,32 @@ local function firePrompt(p)
 	end)
 end
 local interactCache = setmetatable({}, { __mode = "k" })
+local function canInteract(model)
+	if model == nil then
+		return false
+	end
+	local okTool, isTool = pcall(function()
+		return model:IsA("Tool")
+	end)
+	if okTool and isTool then
+		return true
+	end
+	local okDesc, descs = pcall(function()
+		return model:GetDescendants()
+	end)
+	if okDesc and type(descs) == "table" then
+		for _, d in ipairs(descs) do
+			local okP, isP = pcall(function()
+				return d:IsA("ProximityPrompt") or d:IsA("ClickDetector")
+			end)
+			if okP and isP then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 local function collectInteract(model)
 	local info = { prompts = {}, clicks = {}, isTool = false }
 	local okTool, isTool = pcall(function()
@@ -533,6 +564,82 @@ local function findContainer()
 	end
 	return nil
 end
+local giftContainerCache = { at = -1e9, inst = nil }
+local giftHandled = setmetatable({}, { __mode = "k" })
+local giftTries = setmetatable({}, { __mode = "k" })
+
+local function findGiftContainer()
+	local now = os.clock()
+	if now - giftContainerCache.at < 1 then
+		return giftContainerCache.inst
+	end
+	giftContainerCache.at = now
+	local name = CFG.GIFT_CONTAINER or "Gifts"
+	local c = workspace:FindFirstChild(name)
+	if c == nil then
+		local ok, v = pcall(function()
+			return workspace:FindFirstChild(name, true)
+		end)
+		c = ok and v or nil
+	end
+	giftContainerCache.inst = c
+	return c
+end
+
+local function giftHasInteract(m)
+	local info = interactCache[m]
+	if info == nil then
+		info = collectInteract(m)
+		interactCache[m] = info
+	end
+	if info.isTool then
+		return true
+	end
+	return (#info.prompts > 0) or (#info.clicks > 0)
+end
+
+local function findInteractableGift()
+	local cont = findGiftContainer()
+	if cont == nil then
+		return nil
+	end
+	local key = string.lower(tostring(CFG.GIFT_NAME or "Gift"))
+	local origin = Vector3.zero
+	local chr = LP.Character
+	if chr ~= nil then
+		local hrp = chr:FindFirstChild("HumanoidRootPart")
+		if hrp ~= nil then
+			origin = hrp.Position
+		end
+	end
+	local best = nil
+	local bestD = math.huge
+	local okList, kids = pcall(function()
+		return cont:GetChildren()
+	end)
+	if not okList or type(kids) ~= "table" then
+		return nil
+	end
+	for _, m in ipairs(kids) do
+		if giftHandled[m] == nil then
+			local okKind, kind = pcall(function()
+				return m:IsA("Model") or m:IsA("BasePart")
+			end)
+			if okKind and kind and string.find(string.lower(tostring(m.Name)), key, 1, true) then
+				local p = modelPos(m)
+				if p ~= nil and giftHasInteract(m) then
+					local d = (p - origin).Magnitude
+					if d < bestD then
+						best = m
+						bestD = d
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
 local function resolvePath(root, path)
 	if path == nil or path == "" then
 		return root
@@ -825,6 +932,7 @@ local function itemsCount()
 	end
 	return n
 end
+
 local function teleportToDropSpot(force)
 	local map = findMap()
 	if map == nil then
@@ -927,6 +1035,9 @@ local function findDown()
 end
 local lastDownAt = -1e9
 local function pressDown()
+	if uiCountdownSecs() ~= nil then
+		return false, "有倒计时，先不按 Down"
+	end
 	local node = findDown()
 	if node == nil then
 		return false, "找不到 Down"
@@ -946,6 +1057,10 @@ local function pressDown()
 		end
 		interact(node)
 		task.wait(0.06)
+	end
+	if CFG.DOWN_RETURN then
+		teleportToDropSpot(true)
+		task.wait(CFG.ARRIVE_WAIT + 0.05)
 	end
 	return true
 end
@@ -1244,6 +1359,50 @@ local function loopStep()
 			end
 		end
 	else
+		if CFG.GIFT_ON_SIGHT then
+			local gift = findInteractableGift()
+			if gift ~= nil then
+				local gp = modelPos(gift)
+				if gp ~= nil then
+					phase = "发现有礼物"
+					if paintRef ~= nil then
+						pcall(paintRef)
+					end
+					teleportTo(gp)
+					task.wait(CFG.ARRIVE_WAIT)
+					local rounds = math.max(tonumber(CFG.INTERACT_TRIES) or 6, 1)
+					for _ = 1, rounds do
+						if emergencyTick() then
+							break
+						end
+						if gift.Parent == nil then
+							break
+						end
+						interact(gift)
+						if gift.Parent == nil then
+							break
+						end
+						task.wait(tonumber(CFG.INTERACT_STEP) or 0.0178)
+					end
+					if gift.Parent == nil then
+						giftHandled[gift] = true
+						phase = "礼物已开"
+						if paintRef ~= nil then
+							pcall(paintRef)
+						end
+						task.wait(CFG.RETRY_WAIT)
+						return
+					end
+					giftTries[gift] = (giftTries[gift] or 0) + 1
+					if giftTries[gift] >= (tonumber(CFG.GIFT_BLACKLIST_TRIES) or 3) then
+						giftHandled[gift] = true
+					end
+					if paintRef ~= nil then
+						pcall(paintRef)
+					end
+				end
+			end
+		end
 		local cont = findContainer()
 		local bounds = mapXZBounds()
 		local list = {}
@@ -1302,7 +1461,8 @@ local function loopStep()
 				task.wait(0.05)
 			elseif (not carry) and CFG.DOWN_ON_EMPTY
 				and emptyRounds >= (tonumber(CFG.DOWN_EMPTY_ROUNDS) or 3)
-				and (os.clock() - lastDownAt) >= (tonumber(CFG.DOWN_COOLDOWN) or 6) then
+				and (os.clock() - lastDownAt) >= (tonumber(CFG.DOWN_COOLDOWN) or 6)
+				and uiCountdownSecs() == nil then
 				emptyRounds = 0
 				lastDownAt = os.clock()
 				phase = "物品已拾取完，正在前往下一层"
