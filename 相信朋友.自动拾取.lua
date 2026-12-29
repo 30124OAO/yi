@@ -1,9 +1,13 @@
+--不要相信你的朋友自动拾取脚本
+--脚本作者b站UID:647396778
 local CFG = {
 	CONTAINER_NAMES = { "Pickups", "Pickup", "PickUps" },
 	GIFT_ON_SIGHT = true,
 	GIFT_CONTAINER = "Gifts",
 	GIFT_NAME = "Gift",
 	GIFT_BLACKLIST_TRIES = 3,
+	PICK_BY_VALUE = true,
+	VALUE_ATTR = "Value",
 	MAP_NAME = "Map",
 	MAP_PICK = "largest",
 	MAP_CHILD = nil,
@@ -404,6 +408,20 @@ local function uiSaysAny(list)
 	end
 	return nil
 end
+local visCacheVal = setmetatable({}, { __mode = "k" })
+local visCacheAt = setmetatable({}, { __mode = "k" })
+local function visFast(o)
+	local now = os.clock()
+	local at = visCacheAt[o]
+	if at ~= nil and (now - at) < 0.15 and visCacheVal[o] ~= nil then
+		return visCacheVal[o]
+	end
+	local v = textReallyVisible(o)
+	visCacheAt[o] = now
+	visCacheVal[o] = v
+	return v
+end
+
 local function countdownFrom(text)
 	if type(text) ~= "string" or text == "" then
 		return nil
@@ -429,26 +447,59 @@ local function countdownFrom(text)
 	end
 	return nil
 end
+local timerObjs = {}
+local timerSeen = setmetatable({}, { __mode = "k" })
+local function noteTimer(o)
+	if not timerSeen[o] then
+		timerSeen[o] = true
+		timerObjs[#timerObjs + 1] = o
+	end
+end
 local function uiCountdownSecs()
 	if os.clock() - uiCandAt > 0.5 then
 		refreshUiCandidates()
 	end
 	local best = nil
-	local groups = {}
-	for _, o in ipairs(uiCandidates) do
-		if o.Parent ~= nil then
+	for i = #timerObjs, 1, -1 do
+		local o = timerObjs[i]
+		if o == nil or o.Parent == nil then
+			table.remove(timerObjs, i)
+		else
 			local okTxt, txt = pcall(function()
 				return o.Text
 			end)
 			if okTxt and type(txt) == "string" and txt ~= "" then
 				local sec = countdownFrom(txt)
 				if sec ~= nil then
-					if textReallyVisible(o) and (best == nil or sec < best) then
+					if visFast(o) and (best == nil or sec < best) then
 						best = sec
 					end
-				elseif textReallyVisible(o) then
+				end
+			end
+		end
+	end
+	if best ~= nil then
+		return best
+	end
+	local groups = nil
+	for _, o in ipairs(uiCandidates) do
+		if o.Parent ~= nil and not timerSeen[o] then
+			local okTxt, txt = pcall(function()
+				return o.Text
+			end)
+			if okTxt and type(txt) == "string" and txt ~= "" and string.find(txt, "%d") ~= nil then
+				local sec = countdownFrom(txt)
+				if sec ~= nil then
+					noteTimer(o)
+					if visFast(o) and (best == nil or sec < best) then
+						best = sec
+					end
+				elseif (string.find(txt, ":") ~= nil or #txt <= 4) and visFast(o) then
 					local par = o.Parent
 					if par ~= nil then
+						if groups == nil then
+							groups = {}
+						end
 						local g = groups[par]
 						if g == nil then
 							g = {}
@@ -463,34 +514,37 @@ local function uiCountdownSecs()
 	if best ~= nil then
 		return best
 	end
-	for _, g in pairs(groups) do
-		if #g > 1 then
-			table.sort(g, function(a, b)
-				local ax, bx = 0, 0
-				pcall(function()
-					ax = a.obj.AbsolutePosition.X
+	if groups ~= nil then
+		for _, g in pairs(groups) do
+			if #g > 1 then
+				table.sort(g, function(a, b)
+					local ax, bx = 0, 0
+					pcall(function()
+						ax = a.obj.AbsolutePosition.X
+					end)
+					pcall(function()
+						bx = b.obj.AbsolutePosition.X
+					end)
+					return ax < bx
 				end)
-				pcall(function()
-					bx = b.obj.AbsolutePosition.X
-				end)
-				return ax < bx
-			end)
-			local joined = ""
-			for _, it in ipairs(g) do
-				joined = joined .. it.txt
-			end
-			local sec = countdownFrom(joined)
-			if sec ~= nil and (best == nil or sec < best) then
-				best = sec
+				local joined = ""
+				for _, it in ipairs(g) do
+					joined = joined .. it.txt
+				end
+				local sec = countdownFrom(joined)
+				if sec ~= nil and (best == nil or sec < best) then
+					best = sec
+				end
 			end
 		end
 	end
 	return best
 end
+
 local uiAnyCache = { at = -1e9, val = nil }
 local function uiEmergency()
 	local now = os.clock()
-	if now - uiAnyCache.at < 0.1 then
+	if now - uiAnyCache.at < 0.05 then
 		return uiAnyCache.val
 	end
 	uiAnyCache.at = now
@@ -567,6 +621,29 @@ end
 local giftContainerCache = { at = -1e9, inst = nil }
 local giftHandled = setmetatable({}, { __mode = "k" })
 local giftTries = setmetatable({}, { __mode = "k" })
+
+local function itemValue(m)
+	local key = CFG.VALUE_ATTR or "Value"
+	local v = nil
+	pcall(function()
+		v = m:GetAttribute(key)
+	end)
+	if type(v) ~= "number" then
+		v = nil
+	end
+	if v == nil then
+		pcall(function()
+			local inst = m:FindFirstChild(key, true)
+			if inst ~= nil then
+				local n = tonumber(inst.Value)
+				if n ~= nil then
+					v = n
+				end
+			end
+		end)
+	end
+	return v
+end
 
 local function findGiftContainer()
 	local now = os.clock()
@@ -1272,6 +1349,62 @@ emergencyTick = function()
 	end
 	return emergencyOn
 end
+local function handleGift()
+	if not CFG.GIFT_ON_SIGHT then
+		return false
+	end
+	local didAny = false
+	for _ = 1, 100 do
+		if emergencyTick() then
+			break
+		end
+		local gift = findInteractableGift()
+		if gift == nil then
+			break
+		end
+		local gp = modelPos(gift)
+		if gp == nil then
+			giftHandled[gift] = true
+		else
+			phase = "发现有礼物"
+			if paintRef ~= nil then
+				pcall(paintRef)
+			end
+			teleportTo(gp)
+			task.wait(CFG.ARRIVE_WAIT)
+			local rounds = math.max(tonumber(CFG.INTERACT_TRIES) or 6, 1)
+			for _ = 1, rounds do
+				if emergencyTick() then
+					break
+				end
+				if gift.Parent == nil then
+					break
+				end
+				interact(gift)
+				if gift.Parent == nil then
+					break
+				end
+				task.wait(tonumber(CFG.INTERACT_STEP) or 0.0178)
+			end
+			giftHandled[gift] = true
+			didAny = true
+			if gift.Parent == nil then
+				phase = "礼物已开"
+				if paintRef ~= nil then
+					pcall(paintRef)
+				end
+			end
+		end
+	end
+	if didAny then
+		phase = "礼物已开"
+		if paintRef ~= nil then
+			pcall(paintRef)
+		end
+	end
+	return didAny
+end
+
 local function loopStep()
 	if os.clock() - lastHandledReset > (tonumber(CFG.HANDLED_RESET) or 20) then
 		lastHandledReset = os.clock()
@@ -1297,6 +1430,8 @@ local function loopStep()
 		end
 		teleportToDropSpot()
 		task.wait(0.12)
+	elseif handleGift() then
+		task.wait(0.02)
 	elseif (dropping or invFull()) and os.clock() >= dropGateUntil then
 		if not dropping and not itemsLeft() and not invFull() then
 			dropping = false
@@ -1359,50 +1494,6 @@ local function loopStep()
 			end
 		end
 	else
-		if CFG.GIFT_ON_SIGHT then
-			local gift = findInteractableGift()
-			if gift ~= nil then
-				local gp = modelPos(gift)
-				if gp ~= nil then
-					phase = "发现有礼物"
-					if paintRef ~= nil then
-						pcall(paintRef)
-					end
-					teleportTo(gp)
-					task.wait(CFG.ARRIVE_WAIT)
-					local rounds = math.max(tonumber(CFG.INTERACT_TRIES) or 6, 1)
-					for _ = 1, rounds do
-						if emergencyTick() then
-							break
-						end
-						if gift.Parent == nil then
-							break
-						end
-						interact(gift)
-						if gift.Parent == nil then
-							break
-						end
-						task.wait(tonumber(CFG.INTERACT_STEP) or 0.0178)
-					end
-					if gift.Parent == nil then
-						giftHandled[gift] = true
-						phase = "礼物已开"
-						if paintRef ~= nil then
-							pcall(paintRef)
-						end
-						task.wait(CFG.RETRY_WAIT)
-						return
-					end
-					giftTries[gift] = (giftTries[gift] or 0) + 1
-					if giftTries[gift] >= (tonumber(CFG.GIFT_BLACKLIST_TRIES) or 3) then
-						giftHandled[gift] = true
-					end
-					if paintRef ~= nil then
-						pcall(paintRef)
-					end
-				end
-			end
-		end
 		local cont = findContainer()
 		local bounds = mapXZBounds()
 		local list = {}
@@ -1480,7 +1571,23 @@ local function loopStep()
 			emptyRounds = 0
 			local hrp = chr:FindFirstChild("HumanoidRootPart")
 			local origin = hrp ~= nil and hrp.Position or Vector3.zero
+			local valueCache = {}
+			if CFG.PICK_BY_VALUE then
+				for _, m in ipairs(list) do
+					valueCache[m] = itemValue(m)
+				end
+			end
 			table.sort(list, function(a, b)
+				if CFG.PICK_BY_VALUE then
+					local va, vb = valueCache[a], valueCache[b]
+					if va ~= nil and vb ~= nil and va ~= vb then
+						return va > vb
+					elseif va ~= nil and vb == nil then
+						return true
+					elseif va == nil and vb ~= nil then
+						return false
+					end
+				end
 				local pa, pb = posCache[a], posCache[b]
 				if pa == nil then
 					return false
